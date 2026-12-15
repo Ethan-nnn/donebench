@@ -1249,6 +1249,7 @@ def _render_cell_details(
 ) -> str:
     asset_prefixes = asset_prefixes or {}
     parts = ["<h3>逐格明细</h3>"]
+    multi_source = len({r.run_id for r in records}) > 1
     for record in sorted(
         records, key=lambda r: (r.runner_label, r.variant_label, r.repeat_index)
     ):
@@ -1279,6 +1280,7 @@ def _render_cell_details(
             f"<code>{_e(record.runner_label)}</code> · "
             f"<code>{_e(record.variant_label)}</code> · repeat-{record.repeat_index} "
             f"　{status} {check} {judge}"
+            + (f" · 来自运行 <code>{_e(record.run_id)}</code>" if multi_source else "")
         )
         body: list[str] = [
             f'<p class="note">耗时 {record.duration_ms} ms · exit={record.exit_code}'
@@ -1325,7 +1327,7 @@ def build_report_html(
     comparisons: dict[str, list[RunnerComparison]],
     judge_label: str = _DASH,
     skipped: list | None = None,
-    report_sources: dict[str, str] | None = None,
+    report_sources: set[str] | None = None,
 ) -> str:
     """从与计分卡相同的数据源渲染单文件 HTML 报告。"""
     by_case: dict[str, dict[tuple[str, str], list[RunRecord]]] = defaultdict(
@@ -1338,7 +1340,7 @@ def build_report_html(
     variant_set = sorted({r.variant_label for r in records})
 
     asset_prefixes = {
-        source: f"../{source}/" for source in (report_sources or {}).values() if source != run_id
+        source: f"../{source}/" for source in (report_sources or ()) if source != run_id
     }
     sections: list[str] = []
     sections.append(render_overview(

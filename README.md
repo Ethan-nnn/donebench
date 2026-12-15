@@ -156,6 +156,16 @@ task:
 
 裁判名称来自 `runners.yaml`。报告展示范围可通过运行目录里的 `report_view.json` 调整，
 它不会修改原始运行选择；约束见 [report_view.py](bench/report_view.py)。
+新模型只补跑一次时，可把旧运行里其他模型的同一用例并排进新报告：同一 `case` 写多条，
+各指向一个 `run_id`，可选 `runners` 只取该运行里的这些 runner。同一格（runner · variant · repeat）
+只能有一个来源，case 定义须与各来源运行的完整性锁一致；作品卡片会标注来自哪次运行。
+
+```json
+{"schema_version": 1, "cases": [
+  {"case": "2026-09-09-001-pelican-bicycle", "run_id": "<新运行>"},
+  {"case": "2026-09-09-001-pelican-bicycle", "run_id": "<旧运行>", "runners": ["<模型 A>", "<模型 B>"]}
+]}
+```
 
 </details>
 

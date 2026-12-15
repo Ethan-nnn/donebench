@@ -636,6 +636,118 @@ def test_report_view_rejects_invalid_sources_without_overwriting_report(tmp_path
     assert host.report_path.read_bytes() == before
 
 
+def _merge_runs_fixture(tmp_path: Path):
+    """Run A has runners a/b on shared-case, run B (host) only runner c."""
+    root = tmp_path / "repo"
+    directory = _case(root, "shared-case")
+    with (directory / "case.yaml").open("a") as stream:
+        stream.write("expected:\n  output_file: drawing.svg\n")
+    registry = {n: RunnerProfile(n, "command", template="echo hi") for n in ("a", "b", "c")}
+
+    def execute(cmd, cwd, env):
+        Path(cwd, "drawing.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>')
+        return "done", "", 0
+
+    run_benchmark(RunConfig(runners=("a", "b"), cases=("shared-case",), workers=1), registry, root, run_fn=execute)
+    a_id = next((root / "runs").iterdir()).name
+    run_benchmark(RunConfig(runners=("c",), cases=("shared-case",), workers=1), registry, root, run_fn=execute)
+    b_id = next(p.name for p in (root / "runs").iterdir() if p.name != a_id)
+    host = find_run_layout(b_id, [root])
+    recipe = host.run_dir / "report_view.json"
+    return root, host, a_id, recipe
+
+
+def _write_view(recipe: Path, *selections: dict) -> None:
+    recipe.write_text(json.dumps({"schema_version": 1, "cases": list(selections)}))
+
+
+def test_report_view_merges_runners_from_several_runs_into_one_case(tmp_path: Path):
+    root, host, a_id, recipe = _merge_runs_fixture(tmp_path)
+    _write_view(recipe, {"case": "shared-case", "run_id": host.run_id},
+                {"case": "shared-case", "run_id": a_id, "runners": ["b"]})
+    protected = [p for p in (root / "runs").rglob("*") if p.is_file() and p not in (recipe, host.report_path)]
+    before = {p: p.read_bytes() for p in protected}
+    rendered = rebuild_report(host.run_id, root).read_text()
+    works = re.findall(r'<article class="work">.*?</article>', rendered, re.DOTALL)
+    assert len(works) == 2
+    assert any(">b<" in w and f"来自运行 <code>{a_id}</code>" in w for w in works)
+    assert any(">c<" in w and f"来自运行 <code>{host.run_id}</code>" in w for w in works)
+    assert f"../{a_id}/cells/shared-case/default/b/repeat-0/artifacts/drawing.svg" in rendered
+    assert "cells/shared-case/default/c/repeat-0/artifacts/drawing.svg" in rendered
+    assert "/default/a/" not in rendered
+    assert len(_html_nodes(rendered, "iframe")) == 2
+    assert before == {p: p.read_bytes() for p in protected}
+
+
+def test_report_view_without_runners_takes_every_runner_of_the_source(tmp_path: Path):
+    root, host, a_id, recipe = _merge_runs_fixture(tmp_path)
+    _write_view(recipe, {"case": "shared-case", "run_id": a_id},
+                {"case": "shared-case", "run_id": host.run_id})
+    rendered = rebuild_report(host.run_id, root).read_text()
+    assert rendered.count('<article class="work">') == 3
+    works = re.findall(r'<article class="work">.*?</article>', rendered, re.DOTALL)
+    assert sum(f"来自运行 <code>{a_id}</code>" in w for w in works) == 2
+
+
+def test_single_source_report_view_does_not_label_sources(tmp_path: Path):
+    root, host, a_id, recipe = _merge_runs_fixture(tmp_path)
+    _write_view(recipe, {"case": "shared-case", "run_id": a_id})
+    rendered = rebuild_report(host.run_id, root).read_text()
+    assert rendered.count('<article class="work">') == 2
+    assert "来自运行" not in rendered and "work-source\"" not in rendered
+
+
+@pytest.mark.parametrize("failure", ["unknown-runner", "empty-runners", "non-string-runner", "extra-key", "same-cell"])
+def test_report_view_rejects_bad_merges_without_overwriting_report(tmp_path: Path, failure: str):
+    root, host, a_id, recipe = _merge_runs_fixture(tmp_path)
+    before = host.report_path.read_bytes()
+    host_sel = {"case": "shared-case", "run_id": host.run_id}
+    source = {"case": "shared-case", "run_id": a_id, "runners": ["b"]}
+    if failure == "unknown-runner":
+        source["runners"] = ["b", "ghost"]
+    elif failure == "empty-runners":
+        source["runners"] = []
+    elif failure == "non-string-runner":
+        source["runners"] = ["b", 1]
+    elif failure == "extra-key":
+        source["variant"] = "default"
+    else:
+        source = {"case": "shared-case", "run_id": a_id}
+        host_sel = {"case": "shared-case", "run_id": a_id, "runners": ["a"]}
+    _write_view(recipe, host_sel, source)
+    with pytest.raises(ReportError) as excinfo:
+        rebuild_report(host.run_id, root)
+    if failure == "unknown-runner":
+        assert "ghost" in str(excinfo.value)
+    if failure == "same-cell":
+        assert "shared-case · a · default · repeat-0" in str(excinfo.value)
+        assert str(excinfo.value).count(a_id) == 2
+    assert host.report_path.read_bytes() == before
+
+
+def test_report_view_rejects_cross_run_variant_comparison(tmp_path: Path):
+    import shutil
+
+    from bench.case import VariantComparisonSpec, discover_cases
+    from bench.report_view import build_report_view
+
+    root, host, a_id, recipe = _merge_runs_fixture(tmp_path)
+    case = next(c for c in discover_cases(root) if c.name == "shared-case")
+    compared = replace(case, evaluation=replace(
+        case.evaluation, comparison=VariantComparisonSpec(baseline="default", candidate="other")))
+    # A second run of runner c whose repeat-0 is removed: host supplies c/repeat-0, it supplies c/repeat-1,
+    # so no cell clashes but runner c spans two runs.
+    registry = {"c": RunnerProfile("c", "command", template="echo hi")}
+    run_benchmark(RunConfig(runners=("c",), cases=("shared-case",), workers=1, repeat=2), registry, root,
+                  run_fn=lambda cmd, cwd, env: ("done", "", 0))
+    third = next(p.name for p in (root / "runs").iterdir() if p.name not in (a_id, host.run_id))
+    shutil.rmtree(root / "runs" / third / "cells" / "shared-case" / "default" / "c" / "repeat-0")
+    _write_view(recipe, {"case": "shared-case", "run_id": host.run_id},
+                {"case": "shared-case", "run_id": third})
+    with pytest.raises(ReportError, match="variant 配对比较"):
+        build_report_view(host, {"shared-case": compared})
+
+
 def test_report_renders_compared_prompt_templates_and_actual_inputs(
     tmp_path: Path,
 ) -> None:
