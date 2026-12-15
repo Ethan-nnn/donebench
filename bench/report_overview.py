@@ -238,6 +238,7 @@ def render_overview(
         )
         if any(output_href(r, case) for r in records if r.case == name):
             cards = []
+            sources = {r.run_id for r in records if r.case == name}
             for runner, variant in pairs:
                 rs = sorted(groups[(runner, variant)], key=lambda r: r.repeat_index)
                 if not rs:
@@ -258,7 +259,10 @@ def render_overview(
                 cards.append(
                     f'<article class="work"><h4>{runner_marker(runner)}{esc(label)}</h4>{preview}'
                     f'<div class="work-measures"><strong>{esc(score(rs))}</strong><span>{esc(elapsed(rs))}</span></div>'
-                    f'{action}<small class="work-repeat">展示 repeat-{first_index} · 参考评分，详见裁判说明</small></article>'
+                    f'{action}<small class="work-repeat">展示 repeat-{first_index} · 参考评分，详见裁判说明</small>'
+                    + (f'<small class="work-source">来自运行 <code>{esc(first.run_id)}</code></small>'
+                       if len(sources) > 1 and first else '')
+                    + '</article>'
                 )
             galleries.append(
                 f'<section class="work-section"><div class="section-heading"><div><span class="eyebrow">OUTPUTS</span>'
@@ -351,7 +355,7 @@ outline:2px solid var(--ok);outline-offset:4px}button{font:inherit;cursor:pointe
 .preview-empty{height:100px;border:1px solid var(--line);border-radius:4px;background:#f7f7f7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);font-size:11px}
 .preview-symbol{font:24px ui-monospace,SFMono-Regular,monospace;color:#777777;line-height:1.2;margin-bottom:6px}
 .preview-empty small{font-size:10px;color:var(--muted)}.work-measures{display:flex;justify-content:space-between;align-items:center;gap:6px;margin:9px 0 7px;font-variant-numeric:tabular-nums}
-.work-measures strong{font-size:15px;font-weight:500}.work-measures span{font-size:10px;color:var(--muted)}
+.work-source{display:block;margin-top:3px;font-size:10px;color:var(--muted);overflow-wrap:anywhere}.work-measures strong{font-size:15px;font-weight:500}.work-measures span{font-size:10px;color:var(--muted)}
 .work-open{display:block;text-align:center;border:1px solid var(--line);border-radius:3px;padding:7px 3px;font-size:11px;transition:background .15s}
 .work-open{background:var(--card)}.work-open:hover{background:#eeeeee;text-decoration:none}.work-unavailable{font-size:11px;color:var(--muted)}
 .work-repeat{display:block;font-size:10px;line-height:1.5;color:var(--muted);margin-top:7px}

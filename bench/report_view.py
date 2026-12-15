@@ -33,17 +33,21 @@ def build_report_view(layout: RunLayout, cases: dict[str, Case]) -> str:
         raise ReportError("report_view.json 的 cases 必须为非空列表")
     host = _json(layout.manifest_path)
     records = []
-    origins = {}
+    owners: dict[tuple[str, str], str] = {}
     judges = set()
     for selection in selections:
-        if not isinstance(selection, dict) or set(selection) != {"case", "run_id"}:
-            raise ReportError("每个报告选项只能包含 case 和 run_id")
+        if not isinstance(selection, dict) or not {"case", "run_id"} <= set(selection) <= {"case", "run_id", "runners"}:
+            raise ReportError("每个报告选项只能包含 case、run_id 和可选的 runners")
         name, run_id = selection["case"], selection["run_id"]
         if any(not isinstance(x, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", x)
                for x in (name, run_id)):
             raise ReportError("报告来源包含非法 case 或 run_id")
-        if name in origins:
-            raise ReportError(f"报告不可重复选择同一 case：{name}")
+        runners = selection.get("runners")
+        if "runners" in selection and (
+            not isinstance(runners, list) or not runners
+            or any(not isinstance(x, str) or not x for x in runners)
+        ):
+            raise ReportError(f"runners 必须为非空字符串列表：{name} @ {run_id}")
         if name not in cases:
             raise ReportError(f"找不到报告所需的 case 定义：{name}")
         source = RunLayout(layout.report_root, run_id)
@@ -61,12 +65,23 @@ def build_report_view(layout: RunLayout, cases: dict[str, Case]) -> str:
         selected = [r for r in load_run_records(source) if r.case == name]
         if not selected or any(r.run_id != run_id for r in selected):
             raise ReportError(f"来源运行缺少匹配的 case 记录：{name}")
-        origins[name] = run_id
+        if runners is not None:
+            unknown = sorted(set(runners) - {r.runner_label for r in selected})
+            if unknown:
+                raise ReportError(f"来源运行 {run_id} 的 {name} 没有这些 runner：{', '.join(unknown)}")
+            selected = [r for r in selected if r.runner_label in runners]
+        for runner in sorted({r.runner_label for r in selected}):
+            if (name, runner) in owners:
+                raise ReportError(
+                    f"同一 case 的同一 runner 只能来自一次运行：{name} · {runner}"
+                    f"（{owners[name, runner]} 与 {run_id}）"
+                )
+            owners[name, runner] = run_id
         judges.add(str(manifest.get("judge") or "—"))
         records.extend(selected)
-    selected_cases = {name: cases[name] for name in origins}
+    selected_cases = {name: cases[name] for name, _ in owners}
     return build_report_html(
         run_id=layout.run_id, records=records, cases=selected_cases,
         comparisons=compare_run_variants(records, selected_cases),
-        judge_label=" / ".join(sorted(judges)), report_sources=origins,
+        judge_label=" / ".join(sorted(judges)), report_sources=set(owners.values()),
     )
