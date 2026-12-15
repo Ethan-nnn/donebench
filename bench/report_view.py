@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections import defaultdict
 from pathlib import Path
 
 from .case import Case
@@ -34,7 +33,7 @@ def build_report_view(layout: RunLayout, cases: dict[str, Case]) -> str:
         raise ReportError("report_view.json 的 cases 必须为非空列表")
     host = _json(layout.manifest_path)
     records = []
-    cells: dict[tuple[str, str, str, int], str] = {}
+    owners: dict[tuple[str, str], str] = {}
     judges = set()
     for selection in selections:
         if not isinstance(selection, dict) or not {"case", "run_id"} <= set(selection) <= {"case", "run_id", "runners"}:
@@ -71,28 +70,18 @@ def build_report_view(layout: RunLayout, cases: dict[str, Case]) -> str:
             if unknown:
                 raise ReportError(f"来源运行 {run_id} 的 {name} 没有这些 runner：{', '.join(unknown)}")
             selected = [r for r in selected if r.runner_label in runners]
-        for r in selected:
-            key = (name, r.runner_label, r.variant_label, r.repeat_index)
-            if key in cells:
+        for runner in sorted({r.runner_label for r in selected}):
+            if (name, runner) in owners:
                 raise ReportError(
-                    f"同一格出现在两个来源：{name} · {r.runner_label} · {r.variant_label} · "
-                    f"repeat-{r.repeat_index}（{cells[key]} 与 {run_id}）"
+                    f"同一 case 的同一 runner 只能来自一次运行：{name} · {runner}"
+                    f"（{owners[name, runner]} 与 {run_id}）"
                 )
-            cells[key] = run_id
+            owners[name, runner] = run_id
         judges.add(str(manifest.get("judge") or "—"))
         records.extend(selected)
-    # variant 配对比较默认同一 runner 的 baseline/candidate 出自同一次运行；跨运行拼接会被当成配对结论。
-    spans = defaultdict(set)
-    for (name, runner, _, _), run_id in cells.items():
-        spans[(name, runner)].add(run_id)
-    for (name, runner), run_ids in sorted(spans.items()):
-        if len(run_ids) > 1 and cases[name].evaluation.comparison is not None:
-            raise ReportError(
-                f"{name} 声明了 variant 配对比较，runner {runner} 的记录不能来自多次运行：{', '.join(sorted(run_ids))}"
-            )
-    selected_cases = {name: cases[name] for name in sorted({key[0] for key in cells})}
+    selected_cases = {name: cases[name] for name, _ in owners}
     return build_report_html(
         run_id=layout.run_id, records=records, cases=selected_cases,
         comparisons=compare_run_variants(records, selected_cases),
-        judge_label=" / ".join(sorted(judges)), report_sources=set(cells.values()),
+        judge_label=" / ".join(sorted(judges)), report_sources=set(owners.values()),
     )

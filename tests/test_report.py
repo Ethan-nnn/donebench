@@ -697,7 +697,7 @@ def test_single_source_report_view_does_not_label_sources(tmp_path: Path):
     assert "来自运行" not in rendered and "work-source\"" not in rendered
 
 
-@pytest.mark.parametrize("failure", ["unknown-runner", "empty-runners", "non-string-runner", "extra-key", "same-cell"])
+@pytest.mark.parametrize("failure", ["unknown-runner", "empty-runners", "non-string-runner", "extra-key", "same-runner", "same-run-twice"])
 def test_report_view_rejects_bad_merges_without_overwriting_report(tmp_path: Path, failure: str):
     root, host, a_id, recipe = _merge_runs_fixture(tmp_path)
     before = host.report_path.read_bytes()
@@ -711,32 +711,27 @@ def test_report_view_rejects_bad_merges_without_overwriting_report(tmp_path: Pat
         source["runners"] = ["b", 1]
     elif failure == "extra-key":
         source["variant"] = "default"
-    else:
+    elif failure == "same-runner":
         source = {"case": "shared-case", "run_id": a_id}
         host_sel = {"case": "shared-case", "run_id": a_id, "runners": ["a"]}
+    else:
+        host_sel = {"case": "shared-case", "run_id": a_id, "runners": ["a", "b"]}
     _write_view(recipe, host_sel, source)
     with pytest.raises(ReportError) as excinfo:
         rebuild_report(host.run_id, root)
     if failure == "unknown-runner":
         assert "ghost" in str(excinfo.value)
-    if failure == "same-cell":
-        assert "shared-case · a · default · repeat-0" in str(excinfo.value)
+    if failure == "same-runner":
+        assert "shared-case · a" in str(excinfo.value)
         assert str(excinfo.value).count(a_id) == 2
     assert host.report_path.read_bytes() == before
 
 
-def test_report_view_rejects_cross_run_variant_comparison(tmp_path: Path):
+def test_report_view_rejects_one_runner_spread_over_two_runs(tmp_path: Path):
+    """Distinct cells (repeat-0 from the host, repeat-1 from another run) still must not mix runs."""
     import shutil
 
-    from bench.case import VariantComparisonSpec, discover_cases
-    from bench.report_view import build_report_view
-
     root, host, a_id, recipe = _merge_runs_fixture(tmp_path)
-    case = next(c for c in discover_cases(root) if c.name == "shared-case")
-    compared = replace(case, evaluation=replace(
-        case.evaluation, comparison=VariantComparisonSpec(baseline="default", candidate="other")))
-    # A second run of runner c whose repeat-0 is removed: host supplies c/repeat-0, it supplies c/repeat-1,
-    # so no cell clashes but runner c spans two runs.
     registry = {"c": RunnerProfile("c", "command", template="echo hi")}
     run_benchmark(RunConfig(runners=("c",), cases=("shared-case",), workers=1, repeat=2), registry, root,
                   run_fn=lambda cmd, cwd, env: ("done", "", 0))
@@ -744,8 +739,8 @@ def test_report_view_rejects_cross_run_variant_comparison(tmp_path: Path):
     shutil.rmtree(root / "runs" / third / "cells" / "shared-case" / "default" / "c" / "repeat-0")
     _write_view(recipe, {"case": "shared-case", "run_id": host.run_id},
                 {"case": "shared-case", "run_id": third})
-    with pytest.raises(ReportError, match="variant 配对比较"):
-        build_report_view(host, {"shared-case": compared})
+    with pytest.raises(ReportError, match=f"shared-case · c（{host.run_id} 与 {third}）"):
+        rebuild_report(host.run_id, root)
 
 
 def test_report_renders_compared_prompt_templates_and_actual_inputs(

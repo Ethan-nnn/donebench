@@ -38,7 +38,7 @@
 - `report.py` / `report_charts.py` / `report_previews.py` — 普通 run 默认生成浅色 HTML 报告：
   Case 并排条形图、参考分/耗时切换、固定 Runner 识别色、HTML/SVG 内嵌与放大预览；
   保留辅助矩阵、variant/item 比较与逐格证据。报告界面零外部依赖，内嵌 HTML 可有自身资源依赖。
-- `report_view.py` — 按运行目录的 `report_view.json` 选择展示用例（同一用例可按 runner 从多次运行并排，同一格只许一个来源），校验来源和 case 锁；
+- `report_view.py` — 按运行目录的 `report_view.json` 选择展示用例（同一用例可按 runner 从多次运行并排，同一 runner 只许一个来源运行），校验来源和 case 锁；
   `--report` 重建与 `--rejudge` 重判都保留此视图，不改原始运行选择。
 - `scrub.py` — 密钥脱敏（record 与计分卡共用）
 - `models.py` — `models.yaml` 模型档案与按生效日期版本化的价格表 → 每条记录的 `cost_usd` 与 `price_version`
